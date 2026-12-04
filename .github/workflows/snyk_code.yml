@@ -1,44 +1,63 @@
 name: "Snyk Code Scan"
 
+# Plain Snyk Code results (no OuroborosAST ledger applied) in code scanning, plus an HTML
+# report artifact. Snyk exits 1 when it finds issues, which is expected here; exit 2 or 3
+# (CLI or auth error) fails the job.
 on:
   push:
     branches:
-    - AltoroJ-3.2
+      - AltoroJ-3.2
+  workflow_dispatch:
+
+permissions: {}
 
 jobs:
+  # The CLI's SARIF sets automationDetails.id, so results land under the Snyk/Code category,
+  # not the workflow:job default that older uploads used.
   Pipeline-Job:
-    # Configure Environment
-    name: 'Snyk Code Scan'
+    name: "Snyk Code Scan"
     runs-on: ubuntu-latest
-    env: 
-      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-       
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to code scanning
+    env:
+      SNYK_VERSION: v1.1308.4
+      SNYK_SHA256: 979172ee128903f50e43fff221f22a0689579f22c086dabaa0d1a5416485b9ba # snyk-linux
     steps:
-    # Checkout Code
-    - name: Checkout Code
-      uses: actions/checkout@v1
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    # Install and Authenticate to Snyk
-    - name: Install Snyk & Authenticate
-      run: |
-         sudo npm install -g snyk
-         sudo npm install -g snyk-to-html
-         snyk auth ${SNYK_TOKEN}
-    # Run Snyk Code
-    - name: Run Snyk Code
-      run: |
-         snyk code test --sarif  > results_code.sarif
-         snyk-to-html -i results_code.sarif -o results_code.html
-      continue-on-error: true
-    - name: Upload SARIF file
-      uses: github/codeql-action/upload-sarif@v2
-      with:
-        # Path to SARIF file relative to the root of the repository
-        sarif_file: results.sarif
-    - name: Archive Snyk Code Coverage Results
-      uses: actions/upload-artifact@v2
-      with:
-          name: Archive Snyk Code Scan Results
-          path: | 
+      - name: Install Snyk CLI
+        run: |
+          curl -fsSL -o "${RUNNER_TEMP}/snyk" "https://static.snyk.io/cli/${SNYK_VERSION}/snyk-linux"
+          echo "${SNYK_SHA256}  ${RUNNER_TEMP}/snyk" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/snyk"
+          echo "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
+
+      - name: Run Snyk Code
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          rc=0
+          snyk code test --sarif-file-output=results_code.sarif || rc=$?
+          if [[ "${rc}" -gt 1 ]]; then echo "::error::snyk code test failed (exit ${rc})"; exit "${rc}"; fi
+          npx --yes snyk-to-html@3.7.12 -i results_code.sarif -o results_code.html
+
+      - name: Upload SARIF file
+        if: always() && hashFiles('results_code.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: results_code.sarif
+
+      - name: Archive Snyk Code Scan Results
+        if: always() && hashFiles('results_code.sarif') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snyk-code-results
+          path: |
             results_code.sarif
             results_code.html
+          retention-days: 14
