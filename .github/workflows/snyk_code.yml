@@ -12,8 +12,8 @@ on:
 permissions: {}
 
 jobs:
-  # The job id and the default SARIF category (.github/workflows/snyk_code.yml:Pipeline-Job)
-  # match earlier uploads, so existing code-scanning alerts update and close instead of duplicating.
+  # The CLI's SARIF sets automationDetails.id, so results land under the Snyk/Code category,
+  # not the workflow:job default that older uploads used.
   Pipeline-Job:
     name: "Snyk Code Scan"
     runs-on: ubuntu-latest
