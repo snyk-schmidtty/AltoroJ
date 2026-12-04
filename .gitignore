@@ -5,3 +5,7 @@
 .cursor/rules/snyk_rules.mdc
 .dccache
 .dccache
+
+# OuroborosAST
+.github/ouroborosast/rules/baseline/
+ouroborosast-results/

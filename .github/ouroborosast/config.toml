@@ -1,0 +1,26 @@
+# OuroborosAST profile for AltoroJ (Java servlets/JSP). Read by the action through its
+# `config` input. Models, iterations and spend come from the workflow inputs; thresholds are
+# OPA policy shipped with the action (policy/data.json).
+
+effort = "high"
+judge_effort = "high"
+concurrency = 4
+
+# Out of scope: build output, third-party bundles (Swagger UI, jQuery, swfobject), IDE
+# metadata, and the old scanner reports in the repo root (they would leak ground truth into
+# the LLM review). .github holds this folder's rule test fixtures, which are deliberately
+# vulnerable.
+exclude = ["ouroborosast-results", ".git", ".github", "build", "bin", "gradle", ".gradle", ".metadata", ".idea",
+           ".settings", ".vscode", "WebContent/swagger", "WebContent/util", "*.min.js", "*.war", "results.sarif",
+           "snyk-result.json", "snyk-monitor-result.json", "snyk-error.log", "snyk_report.html", "snyk_report.css",
+           ".dccache"]
+llm_scan_extensions = [".java", ".jsp", ".js", ".html", ".xml", ".properties"]
+
+# pom.xml is a placeholder (project TODO:TODO, no dependencies); the real build is Gradle.
+# The Gradle 6.5 wrapper needs JDK 11, which the workflows install before the action runs.
+snyk_sca_args = ["--file=build.gradle"]
+
+[baseline]
+repo = "https://github.com/opengrep/opengrep-rules.git"
+ref = "f1d2b562b414783763fd02a6ed2736eaed622efa"
+paths = ["java"]
