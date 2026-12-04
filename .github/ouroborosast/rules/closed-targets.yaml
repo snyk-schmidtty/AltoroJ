@@ -1,0 +1,28 @@
+# Targets OuroborosAST stopped trying, managed by ouroborosast. Each entry reopens when its
+# evidence changes (new false positives or misses) or after it expires. Delete an entry to
+# make the next run try again.
+closed:
+- target: author:F352
+  digest: 6cb919a69de26812
+  reason: 'author: not feasible - Plain servlets have no CSRF sink or source that a pattern or taint rule
+    can key on. The weakness is the absence of a defense. In both findings, doPost reads request parameters
+    and calls a helper (DBUtil.changePassword, OperationsUtil.doServletTransfer). Whether that helper
+    changes state is defined i'
+  closed_at: '2026-12-04'
+  expires_at: '2027-02-02'
+- target: tune:java.lang.security.audit.sqli.jdbc-sqli
+  digest: d055fc77fa5859a6
+  reason: 'proposer: not tunable - The remaining false positives cannot be removed without risking true
+    positives or overfitting. Only line 456 is easy to handle, because it concatenates a long method parameter
+    that a typed metavariable such as (long $N) could exclude. The other four sites (340, 350, 356, 357)
+    concatenate values whos'
+  closed_at: '2026-12-04'
+  expires_at: '2027-02-02'
+- target: tune:java.lang.security.audit.xss.jsp.no-scriptlets
+  digest: 3ad73a48158c8df6
+  reason: 'proposer: not tunable - The rule flags the bare presence of a scriptlet, and the false positives
+    cannot be separated from the required true positives by any construct a regex can see. For example,
+    admin.jsp:30 (`String[] users = ServletUtil.getBankUsers();`) and main.jsp:32 (a session-attribute
+    cast) are plain declaration'
+  closed_at: '2026-12-04'
+  expires_at: '2027-02-02'

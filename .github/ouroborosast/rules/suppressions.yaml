@@ -1,0 +1,84 @@
+# Suppression ledger, managed by ouroborosast. Review changes like any rule change.
+# Only `status: active` entries suppress. Approve proposed ones with
+#   ouroborosast suppressions approve <id> --by <name>
+suppressions:
+- id: sup-e11b540779
+  rule_id: java.lang.security.audit.sqli.jdbc-sqli
+  fingerprint: fp1:24b587bc0a3be4f758ac7b1c
+  path: src/com/ibm/security/appscan/altoromutual/util/DBUtil.java
+  line: 340
+  snippet: statement.execute("INSERT INTO TRANSACTIONS (ACCOUNTID, DATE, TYPE, AMOUNT) VALUES ("+debitAccount.getAccountId()+",'"+date+"',"+((debitAccount.getAccountId()
+    == userCC)?"'Cash Advance'":"'Withdrawal'
+  status: proposed
+  justification: The concatenated values are long account IDs from getAccountId, a java.sql.Timestamp,
+    doubles, and fixed string literals chosen by a ternary. None is attacker-controlled free text, and
+    numeric types cannot carry SQL syntax.
+  fp_reason: safe_api_usage
+  confidence: 0.9
+  approved_by: null
+  created_at: '2026-12-04'
+  expires_at: '2027-03-04'
+  evidence: run 2026-12-04T02:18:20+00:00, triage claude-sonnet-5-5
+- id: sup-3cd0d29976
+  rule_id: java.lang.security.audit.sqli.jdbc-sqli
+  fingerprint: fp1:167b63fc28d3cf96312c0567
+  path: src/com/ibm/security/appscan/altoromutual/util/DBUtil.java
+  line: 350
+  snippet: statement.execute("INSERT INTO TRANSACTIONS (ACCOUNTID, DATE, TYPE, AMOUNT) VALUES ("+debitAccount.getAccountId()+",'"+date+"','Cash
+    Advance Fee',"+CASH_ADVANCE_FEE+")");
+  status: proposed
+  justification: The concatenated values are a long account ID, a Timestamp, and the constant CASH_ADVANCE_FEE.
+    No attacker-controlled string reaches the query.
+  fp_reason: not_user_controlled
+  confidence: 0.92
+  approved_by: null
+  created_at: '2026-12-04'
+  expires_at: '2027-03-04'
+  evidence: run 2026-12-04T02:18:20+00:00, triage claude-sonnet-5-5
+- id: sup-d088668335
+  rule_id: java.lang.security.audit.sqli.jdbc-sqli
+  fingerprint: fp1:4e396a8fed0ec5ae13f3f9b6
+  path: src/com/ibm/security/appscan/altoromutual/util/DBUtil.java
+  line: 356
+  snippet: statement.execute("UPDATE ACCOUNTS SET BALANCE = " + (debitAccount.getBalance()+debitAmount)
+    + " WHERE ACCOUNT_ID = " + debitAccount.getAccountId());
+  status: proposed
+  justification: The query concatenates only double values (balance plus amount) and a long account ID.
+    Primitive numeric types cannot inject SQL syntax.
+  fp_reason: safe_api_usage
+  confidence: 0.92
+  approved_by: null
+  created_at: '2026-12-04'
+  expires_at: '2027-03-04'
+  evidence: run 2026-12-04T02:18:20+00:00, triage claude-sonnet-5-5
+- id: sup-faa608fac2
+  rule_id: java.lang.security.audit.sqli.jdbc-sqli
+  fingerprint: fp1:c10ad52e0322688f416a7488
+  path: src/com/ibm/security/appscan/altoromutual/util/DBUtil.java
+  line: 357
+  snippet: statement.execute("UPDATE ACCOUNTS SET BALANCE = " + (creditAccount.getBalance()+creditAmount)
+    + " WHERE ACCOUNT_ID = " + creditAccount.getAccountId());
+  status: proposed
+  justification: The query concatenates only double values (balance plus amount) and a long account ID.
+    Primitive numeric types cannot inject SQL syntax.
+  fp_reason: safe_api_usage
+  confidence: 0.92
+  approved_by: null
+  created_at: '2026-12-04'
+  expires_at: '2027-03-04'
+  evidence: run 2026-12-04T02:18:20+00:00, triage claude-sonnet-5-5
+- id: sup-6e0700f840
+  rule_id: java.lang.security.audit.sqli.jdbc-sqli
+  fingerprint: fp1:6a2fc607b5b9a81edeb977db
+  path: src/com/ibm/security/appscan/altoromutual/util/DBUtil.java
+  line: 456
+  snippet: ResultSet resultSet =statement.executeQuery("SELECT ACCOUNT_NAME, BALANCE FROM ACCOUNTS WHERE
+    ACCOUNT_ID = "+ accountNo +" "); /* BAD - user input should always be sanitized */
+  status: proposed
+  justification: accountNo is a primitive long, so concatenating it cannot inject SQL syntax.
+  fp_reason: safe_api_usage
+  confidence: 0.93
+  approved_by: null
+  created_at: '2026-12-04'
+  expires_at: '2027-03-04'
+  evidence: run 2026-12-04T02:18:20+00:00, triage claude-sonnet-5-5
