@@ -1,0 +1,100 @@
+
+Testing /Users/swschmidt/snyk_workspace/AltoroJ ...
+
+Open Issues
+
+ ✗ [LOW] Use of Hardcoded Credentials
+   Finding ID: 0cebc9ae-62ce-456b-9e61-bcf3b192d661
+   Path: .github/ouroborosast/rules/custom/ouroborosast.hardcoded-password-comparison.java, line 14
+   Info: Do not hardcode credentials in code.
+
+ ✗ [LOW] Sensitive Cookie Without 'HttpOnly' Flag
+   Finding ID: 02c54e48-2d2b-404e-8615-b87895a8755f
+   Path: src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java, line 94
+   Info: Cookie misses a call to setHttpOnly. Set the HttpOnly flag to true to protect the cookie from possible malicious code on client side.
+
+ ✗ [LOW] Sensitive Cookie in HTTPS Session Without 'Secure' Attribute
+   Finding ID: 5284cb42-b4f0-4d59-af8e-b4597e06097f
+   Path: src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java, line 94
+   Info: Cookie misses a call to setSecure. Set the Secure flag to true to protect the cookie from man-in-the-middle attacks.
+
+ ✗ [LOW] Use of Hardcoded Credentials
+   Finding ID: b0da3abe-a03a-497c-8455-de22498c57a2
+   Path: src/com/ibm/security/appscan/altoromutual/util/DBUtil.java, line 218
+   Info: Do not hardcode credentials in code.
+
+ ✗ [MEDIUM] XML External Entity (XXE) Injection
+   Finding ID: e3dd6e3a-a9e8-4d1b-ae6e-7d13e008f43a
+   Path: src/com/ibm/security/appscan/altoromutual/util/ServletUtil.java, line 96
+   Info: A file is loaded by parse, which allows expansion of external entity references. This may result in an XXE attack leading to the disclosure of confidential data or denial of service.
+
+ ✗ [MEDIUM] Observable Timing Discrepancy (Timing Attack)
+   Finding ID: 0167de12-7ccb-48fc-bfa9-1104dcbb0286
+   Path: .github/ouroborosast/rules/custom/ouroborosast.hardcoded-password-comparison.java, line 7
+   Info: An attacker can guess the secret value of password because it is compared using equals, which is vulnerable to timing attacks. Use java.security.MessageDigest.isEqual to compare values securely.
+
+ ✗ [MEDIUM] Observable Timing Discrepancy (Timing Attack)
+   Finding ID: cd3e650a-0319-47dd-af77-9fdf4b9e1bfa
+   Path: src/com/ibm/security/appscan/altoromutual/servlet/AdminLoginServlet.java, line 45
+   Info: An attacker can guess the secret value of password because it is compared using equals, which is vulnerable to timing attacks. Use java.security.MessageDigest.isEqual to compare values securely.
+
+ ✗ [HIGH] SQL Injection
+   Finding ID: 7e26b815-481f-423e-9519-eef8907d633c
+   Path: src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java, line 171
+   Info: Unsanitized input from the HTTP request body flows into executeQuery, where it is used in an SQL query. This may result in an SQL Injection vulnerability.
+
+ ✗ [HIGH] SQL Injection
+   Finding ID: ec2c39c4-c82b-4265-a211-e027e2fe0fd3
+   Path: src/com/ibm/security/appscan/altoromutual/api/FeedbackAPI.java, line 54
+   Info: Unsanitized input from the HTTP request body flows into execute, where it is used in an SQL query. This may result in an SQL Injection vulnerability.
+
+ ✗ [HIGH] SQL Injection
+   Finding ID: 2c021f03-89aa-4124-8200-7a0e3d93cda7
+   Path: src/com/ibm/security/appscan/altoromutual/servlet/AdminServlet.java, line 80
+   Info: Unsanitized input from an HTTP parameter flows into execute, where it is used in an SQL query. This may result in an SQL Injection vulnerability.
+
+ ✗ [HIGH] SQL Injection
+   Finding ID: 7b8174f3-d654-429b-8199-1da45f187080
+   Path: src/com/ibm/security/appscan/altoromutual/servlet/AdminServlet.java, line 103
+   Info: Unsanitized input from an HTTP parameter flows into execute, where it is used in an SQL query. This may result in an SQL Injection vulnerability.
+
+ ✗ [HIGH] SQL Injection
+   Finding ID: a001af31-38dd-4928-8a5a-0b25edb57065
+   Path: src/com/ibm/security/appscan/altoromutual/servlet/FeedbackServlet.java, line 57
+   Info: Unsanitized input from an HTTP parameter flows into execute, where it is used in an SQL query. This may result in an SQL Injection vulnerability.
+
+ ✗ [HIGH] SQL Injection
+   Finding ID: e7c73fc1-3bf9-4ceb-92ae-db1f55448a50
+   Path: src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java, line 103
+   Info: Unsanitized input from the HTTP request body flows into execute, where it is used in an SQL query. This may result in an SQL Injection vulnerability.
+
+ ✗ [HIGH] SQL Injection
+   Finding ID: 1b1d8aa1-69d6-47b0-b3fe-e7eeda1a16bc
+   Path: src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java, line 56
+   Info: Unsanitized input from the HTTP request body flows into execute, where it is used in an SQL query. This may result in an SQL Injection vulnerability.
+
+ ✗ [HIGH] Cross-site Scripting (XSS)
+   Finding ID: 0b9ef3ed-9a02-4729-ac8f-3f9f9edf57ec
+   Path: src/com/ibm/security/appscan/altoromutual/servlet/SurveyServlet.java, line 101
+   Info: Unsanitized input from an HTTP parameter flows into write, where it is used to render an HTML page returned to the user. This may result in a Cross-Site Scripting attack (XSS).
+
+─────────────────────────────────────────────────────
+
+
+╭─────────────────────────────────────────────────────────────────╮
+│ Test Summary                                                    │
+│                                                                 │
+│   Organization:      797-enterprises                            │
+│   Test type:         Static code analysis                       │
+│   Project path:      /Users/swschmidt/snyk_workspace/AltoroJ    │
+│                                                                 │
+│   Total issues:   21                                            │
+│   Ignored issues: 6 [ 0 HIGH  5 MEDIUM  1 LOW ]                 │
+│   Open issues:    15 [ 8 HIGH  3 MEDIUM  4 LOW ]                │
+╰─────────────────────────────────────────────────────────────────╯
+    
+💡 Tip
+
+   To view ignored issues, use the --include-ignores option.
+                                                            
+
