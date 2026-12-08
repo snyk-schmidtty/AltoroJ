@@ -1,0 +1,318 @@
+Details for known security vulnerabilities in AltoroJ
+
+Vulnerability 1: Transfer debit-account ownership trusted from client-controlled cookie (broken authorization/IDOR), plus GET-accepted transfers with no CSRF protection
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/OperationsUtil.java:49-108
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:308-362
+- src/com/ibm/security/appscan/altoromutual/servlet/TransferServlet.java:42-63
+
+TransferServlet reads fromAccount, toAccount and transferAmount straight from request parameters. doGet delegates to doPost, and there is no anti-CSRF token. OperationsUtil.doServletTransfer decides which accounts the user may debit by matching fromAccount against the accounts in the Altoro cookie. That cookie is parsed with Account.fromBase64List from a client-supplied base64 value, and no server-side check ties it to the session user. DBUtil.transferFunds only checks that the debit and credit accounts exist. It does not check that the debit account belongs to the user, and it does not check the balance (the code comment says so). An attacker can forge the cookie to list any account ID, then debit an account they do not own. Because transfers are accepted via GET with no token, a third-party page can also trigger a transfer for a logged-in victim. The cookie logic is also called only when the cookie exists. Without it, the code falls back to the user's own accounts. The NaN and Infinity amount edge cases mentioned in the candidate are secondary.
+
+Vulnerability 2: Missing source-account ownership check in transferFunds (IDOR / broken access control)
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:308-362
+- src/com/ibm/security/appscan/altoromutual/util/OperationsUtil.java:18-36
+- src/com/ibm/security/appscan/altoromutual/api/TransferAPI.java:30-33
+
+DBUtil.transferFunds receives the authenticated username but never checks that debitActId belongs to that user. It loads both accounts with Account.getAccount(id) and only checks that they exist (lines 317-325). It then writes transaction records and updates balances. The REST path POST /api/transfer (TransferAPI.trasnfer) reads fromAccount, toAccount and transferAmount straight from the JSON body and passes them to OperationsUtil.doApiTransfer. That method looks up the caller from the Authorization header and calls DBUtil.transferFunds with no ownership validation. Any authenticated user can therefore debit any other customer's account by supplying its ID as fromAccount. The servlet path (doServletTransfer) only partly mitigates this. It picks the debit account from a client-controlled cookie, and transferFunds still does no check. I did not verify the secondary claim about DBUtil.getAccount at line 457.
+
+Vulnerability 3: SQL injection in getTransactions via date parameters
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:409-413
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:401-407
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:156-175
+
+DBUtil.getTransactions builds its WHERE clause by concatenating startDate and endDate straight into the SQL string (lines 401-409). It then runs the string with Statement.executeQuery (line 413). Nothing validates or parameterizes the values. The values come from the JSON body of the REST endpoint POST /{accountNo}/transactions (AccountAPI.getTransactions, lines 158-172). From there they pass through User.getUserTransactions into DBUtil.getTransactions. A caller can inject a quote to add UNION or boolean clauses and read other tables, such as PEOPLE, or other users' transactions. The SQL exception message is also returned to the client (AccountAPI line 175).
+
+Vulnerability 4: Internal exception messages (including SQL errors) returned to API clients
+Severity: low
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:173-177
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:46-48
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:73-78
+
+AccountAPI returns e.getLocalizedMessage() directly in HTTP responses. The POST /account/{accountNo}/transactions handler catches SQLException and returns its message, so malformed attacker-supplied startDate/endDate values can surface database error text, SQL fragments and internal details. Other handlers do the same: getAccounts and getAccountBalance return the exception message, and the JSON parse error handlers return the parser message. The JSON-injection part of the candidate is mostly unsupported. The accountNo path value is parsed with Long.valueOf or Long.parseLong before it is concatenated, and in getAccountBalance it is only added through JSONObject.put. The concatenated account names and transaction types come from the database, not from request input. The verified weakness is the information exposure through error messages.
+
+Vulnerability 5: IDOR: any account's balance and transactions readable by ID with no ownership check
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/model/Account.java:37-48
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:54-66
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:210-216
+
+Account.getAccount(String) parses an account number and calls DBUtil.getAccount(account). It takes no user context and does no ownership check. The REST endpoint GET /api/account/{accountNo} in AccountAPI.getAccountBalance passes the attacker-controlled path parameter straight into it (line 66). The handler does no ownership check and no login check. A code comment says so: 'not checking the account number, side privilege escalation possible'. Any caller can read the balance of any customer's account by enumerating IDs. The same handler also returns that account's last 10 transactions through getLastTenTransactions, which calls DBUtil.getAccount(Long.valueOf(accountNo)) directly (line 216). The transactions endpoint at line 110 does the same. The helper is the sink, and the missing authorization is in its callers. The claim that bad input throws an unhandled NumberFormatException is a minor robustness issue. The AccountAPI caller catches it and returns a 500.
+
+Vulnerability 6: Unhandled NumberFormatException/NullPointerException on transfer parameters
+Severity: low
+Location: src/com/ibm/security/appscan/altoromutual/servlet/TransferServlet.java:59-60
+
+In TransferServlet.doPost, `Long.parseLong(request.getParameter("toAccount"))` and `Double.valueOf(request.getParameter("transferAmount"))` run with no null or format checks. A logged-in user who omits these parameters or sends malformed values triggers an uncaught NumberFormatException or NullPointerException. The servlet does not catch it, and the project's web.xml defines no `error-page`. The container's default error handler therefore returns an HTTP 500, and that page typically includes the stack trace and server details. The impact is limited. It affects only the attacker's own request, so it is not a persistent denial of service. The leak is limited to framework and stack information. The SQLException message in `OperationsUtil.doApiTransfer` is returned only on the API path, not through TransferServlet. That is a minor extra detail and is not the cited sink.
+
+Vulnerability 7: Hardcoded admin password and no brute-force protection in admin login
+Severity: high
+Location: src/com/ibm/security/appscan/altoromutual/servlet/AdminLoginServlet.java:45-52
+
+AdminLoginServlet.doPost compares the submitted password to the hardcoded literal "Altoro1234". Anyone with the source or knowledge of the default credential can authenticate as admin. A successful match sets the admin session attribute. The servlet has no rate limiting, lockout or delay, so the password can also be guessed repeatedly. The code does not call changeSessionId or invalidate the session before elevating privileges. It reuses the existing session through getSession(true), which allows session fixation. The constant-time comparison point is negligible compared with the others. Note that this is an intentionally vulnerable demo application (AltoroJ).
+
+Vulnerability 8: Cleartext passwords and usernames written to application log on failed login
+Severity: medium
+Location: src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java:83
+
+In LoginServlet.doPost, when DBUtil.isValidUser fails, the code logs the submitted username and plaintext password. The call is Log4AltoroJ.getInstance().logError("Login failed >>> User: " + username + " >>> Password: " + password). Both values come straight from the request parameters `uid` and `passw`. The only processing is trim and lowercase. Users who mistype, for example by entering a password in the username field or using a wrong-but-near password, have their real credentials written to the log in cleartext. Anyone who can read the log can recover them. The input is also not sanitised for CR/LF, so an attacker can probably forge log lines. I could not confirm that second point because the Log4AltoroJ source is not in the repository, so I could not check whether the logger encodes newlines. I also did not verify that the log file is web-readable. The core weakness, sensitive credentials logged in cleartext, is confirmed at the call site.
+
+Vulnerability 9: SQL injection in addUser / addSpecialUser (role escalation via INSERT injection)
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:504
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:492
+- src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java:103
+- src/com/ibm/security/appscan/altoromutual/servlet/AdminServlet.java:80
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:481
+
+DBUtil.addUser and DBUtil.addSpecialUser build INSERT statements by concatenating username, password, firstname and lastname into the SQL string. They use a plain Statement with no parameterization or escaping. addUser is reachable from AdminServlet (POST .../addUser) and from AdminAPI (POST /admin/addUser). Both read the values straight from request parameters or JSON, and only check that they are non-empty and that the passwords match. A lastname such as "x','admin') --" ends the VALUES list early. It supplies 'admin' as ROLE and comments out the hard-coded 'user', so an attacker can create an admin account. The same injection allows arbitrary data manipulation. Both methods return e.toString() to the caller, and AdminAPI echoes that string in the response, which leaks SQL error details. addSpecialUser has the same flaw, but its caller is in ServletUtil. addAccount is also injectable in the same way, but its only caller in AdminServlet is commented out ("// DBUtil.addAccount"), so it is not currently reachable. The claimed missing ownership check on addAccount is therefore not exploitable today. The admin entry points also appear to lack a strong authorization check. AdminAPI.addUser has only a comment about checking login, and its only gate is the enableAdminFunctions property.
+
+Vulnerability 10: Container runs as root on end-of-life Tomcat 7.0.57 base image
+Severity: medium
+Location: /Dockerfile.new:8-18
+
+The runtime stage is based on tomcat:7.0.57-jre8. That is an end-of-life 2015 Tomcat release with many publicly known vulnerabilities. For example, CVE-2020-1938 (Ghostcat AJP) affects all 7.0.x releases before 7.0.100, and the image is tagged but not pinned by digest. The Dockerfile has no USER directive, so catalina.sh runs Tomcat as root inside the container. Any compromise of the Tomcat or webapp process therefore gives root in the container, which makes container escape and tampering easier. Some details in the candidate are overstated. CVE-2017-12615 and CVE-2017-12617 only apply when the DefaultServlet has readonly=false, which is not the default. The `COPY . .` instruction is in the build stage only, so the repo contents, including .git, do not end up in the final image. The missing .dockerignore only affects build context and build cache. The EOL base image and root runtime are confirmed.
+
+Vulnerability 11: Broken access control (IDOR): API account endpoints do not check that the account belongs to the authenticated caller
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:54-104
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:109-139
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:210-235
+- src/com/ibm/security/appscan/altoromutual/filter/ApiAuthFilter.java:60-74
+
+ApiAuthFilter only checks that the Bearer credentials are valid (DBUtil.isValidUser). It does not compare the authenticated identity with the resource being requested. Resources identify the caller by re-parsing the Authorization header in OperationsUtil.getUser, so the missing SecurityContext is not the real flaw. The flaw is that several endpoints never check account ownership. AccountAPI.getAccountBalance looks up Account.getAccount(accountNo) from the path parameter without comparing it to the caller's accounts. A source comment says: 'not checking the account number, side privilege escalation possible'. AccountAPI.showLastTenTransactions and getLastTenTransactions fetch DBUtil.getAccount(Long.valueOf(accountNo)) and its transactions with no ownership check. Any authenticated user can therefore read the balance and recent transactions of any other user's account by changing the account number. The POST /{accountNo}/transactions endpoint does bind to the caller through user.lookupAccount. The filter's omission of a SecurityContext is a contributing design weakness, not the direct sink. I did not read OperationsUtil.doApiTransfer, so I cannot say whether the transfer endpoint has the same ownership gap.
+
+Vulnerability 12: Admin operations (add user, change password) lack CSRF protection
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/servlet/AdminServlet.java:56-108
+- src/com/ibm/security/appscan/altoromutual/filter/AdminFilter.java:62-68
+
+AdminServlet.doPost performs state-changing admin actions. It adds users with DBUtil.addUser and resets any user's password with DBUtil.changePassword. It takes the username and passwords from request parameters and checks no anti-CSRF token, Origin or Referer header, or re-authentication. The only access control is AdminFilter, which accepts any request whose session has an admin role or admin flag. The session is the only credential. A cross-site auto-submitting form POST from a page the attacker controls, opened in a logged-in admin's browser, can therefore create accounts or reset any user's password, including other admins'. I found no CSRF token handling anywhere in the code, and no SameSite configuration. The claim of a filter suffix bypass is not supported by the code I read. The filter only exempts the login.jsp and doAdminLogin URLs, and only for requests that are not already authorized. The absence of any in-servlet authorization is defense-in-depth, not a separate exploit. The CSRF weakness is the confirmed issue.
+
+Vulnerability 13: Unauthenticated feedback retrieval by sequential ID (IDOR)
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/FeedbackAPI.java:78-90
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:174-187
+
+GET /feedback/{feedbackId} in FeedbackAPI.getFeedback has no authentication, session, role or ownership check. The other method in the class is explicitly marked @PermitAll, but this one has no access-control logic at all. It parses the path parameter with Long.parseLong and calls ServletUtil.getFeedback, which calls DBUtil.getFeedback. That query selects from FEEDBACK by FEEDBACK_ID. The endpoint returns the stored name, email, subject and message. Feedback IDs are sequential auto-generated integers, so any anonymous caller can enumerate every submission and read other users' personal data. The numeric ID is concatenated into the SQL string in DBUtil. That is not injectable here, because the value has already been parsed as a long.
+
+Vulnerability 14: SQL injection via startDate/endDate passed through User.getUserTransactions to DBUtil.getTransactions
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:402
+- src/com/ibm/security/appscan/altoromutual/model/User.java:101-106
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:156-172
+
+User.getUserTransactions forwards caller-supplied startDate and endDate unchanged to DBUtil.getTransactions. That method concatenates them into the SQL string (DATE BETWEEN '<startDate> 00:00:00' AND '<endDate> 23:59:59') and runs it with a plain Statement. In the REST endpoint POST /{accountNo}/transactions (AccountAPI.getTransactions), both values come from the attacker's JSON body. The endpoint also returns SQLException messages to the caller, which helps error-based exploitation. An attacker can break out of the quoted literal to read other tables or change the query logic. The candidate's secondary points are weaker. User.setRole is public, but this review found no client-controlled deserialization path. getAccounts can return null after a SQLException, which causes a NullPointerException and so a robustness problem. The SQL injection is the verified weakness, and the sink is in DBUtil, downstream of the User.java wrapper.
+
+Vulnerability 15: No validation of negative/NaN amounts or overdraft in transferFunds (API path)
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:335-362
+- src/com/ibm/security/appscan/altoromutual/util/OperationsUtil.java:18-29
+- src/com/ibm/security/appscan/altoromutual/api/TransferAPI.java:32-33
+
+The REST transfer endpoint (TransferAPI) parses `transferAmount` with Double.parseDouble and passes it to OperationsUtil.doApiTransfer, which calls DBUtil.transferFunds with no checks. transferFunds does not check that the amount is positive, finite or covered by the balance. It sets debitAmount = -amount and creditAmount = amount, then updates both balances. A negative amount reverses the direction of the transfer and pulls money from the destination account into the source account. NaN and Infinity are accepted by parseDouble and are written into the balance and transaction SQL. The servlet path (doServletTransfer) rejects amount < 0, but it also skips the balance check, as its own comment says. The API path has no validation at all.
+
+Vulnerability 16: Login API lacks brute-force protection and accepts a hardcoded jsmith credential
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/LoginAPI.java:29-67
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:213-235
+
+POST /api/login (LoginAPI.login, @PermitAll) validates credentials through DBUtil.isValidUser with no rate limiting, lockout, or throttling. A grep of src found no lockout logic. An unauthenticated attacker can guess passwords without limit. The password is also lowercased before validation, which shrinks the guess space. Separately, DBUtil.isValidUser accepts a hardcoded jsmith/demo1234 pair regardless of the database, so changing that account's password does not close the access. The DB lookup is a PreparedStatement, so there is no SQL injection. Plaintext password comparison is a further weakness that this finding does not rely on. The user-enumeration claim is weak because the error message is generic. Echoing and logging the error message is minor.
+
+Vulnerability 17: SQL injection in changePassword enabling account takeover
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:516
+- src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java:35-56
+
+DBUtil.changePassword builds `UPDATE PEOPLE SET PASSWORD = '<password>' WHERE USER_ID = '<username>'` by string concatenation and runs it through Statement.execute. Both values come from the JSON body of the unauthenticated POST /admin/changePassword endpoint in AdminAPI. That endpoint's only gate is the enableAdminFunctions property, and AdminServlet also calls the method. A caller can inject through either field, for example by breaking out of the password literal and rewriting the WHERE clause. This lets the caller overwrite any user's password, including admin's, or every password at once. The caller can also simply supply any username, because the endpoint does not check the session or the old password. SQLException text is returned through e.toString() and echoed to the client, which helps error-based exploitation. Exploitation depends on enableAdminFunctions being "true".
+
+Vulnerability 18: Kubernetes Deployment runs container without securityContext, with unpinned :latest image and no resource limits
+Severity: low
+Location: /altoroj-deployment.yaml:17-26
+
+The Deployment in altoroj-deployment.yaml defines a container with no securityContext. It sets no runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem or dropped capabilities, so the container runs with the image's default privileges, probably root. The image snykschmidtty/goof:latest is unpinned, so the deployed content can change and cannot be verified. `resources: {}` sets no CPU or memory limits, so a compromised or misbehaving pod can exhaust node resources. The manifest also declares containerPort 9229, the conventional Node.js inspector port. containerPort is only declarative metadata and does not by itself expose anything. No Service in the reviewed file routes to the port, and nothing shows the inspector is enabled. The debug-port risk is therefore only a hardening concern, and the RCE claim is speculative. Together these are hardening weaknesses that increase the impact of any compromise of the workload. They are not directly exploitable on their own.
+
+Vulnerability 19: Hardcoded backdoor credentials, plaintext password comparison, case-insensitive passwords, no brute-force protection
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:217-223
+- src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java:75-85
+
+DBUtil.isValidUser has a hardcoded jsmith/demo1234 credential. It is checked before the database and uses equalsIgnoreCase, so it works even if the DB password is changed. For all other users, the password is compared directly in SQL (`PASSWORD = ?`), which means the PEOPLE.PASSWORD column holds plaintext or unsalted values. LoginServlet.doPost trims and lowercases the password before checking it, so passwords are case-insensitive and the keyspace is smaller. The code has no lockout, rate limiting or CAPTCHA, so online guessing is unrestricted. The failed-login handler also logs the attempted username and password.
+
+Vulnerability 20: Logout does not invalidate session or clear the account cookie
+Severity: low
+Location: src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java:51-62
+
+LoginServlet.doGet implements logout. It only calls session.removeAttribute(SESSION_ATTR_USER). It never calls session.invalidate() and never expires the AltoroAccounts cookie that doPost sets on login. The admin session attribute, set in AdminLoginServlet and checked by AdminFilter, is not removed. After logout, the same session ID therefore stays alive and keeps the admin privilege. If the user was an admin, the admin pages stay accessible on that session. Logout is also a state-changing GET, so a third-party page can force a logout. Login has no CSRF token.
+
+Vulnerability 21: Session fixation: session ID not regenerated on login
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/ServletUtil.java:346
+- src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java:70
+- src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java:94
+
+LoginServlet.doPost calls request.getSession(true), which reuses any existing session. This includes a session whose ID the attacker planted or already knows. After DBUtil.isValidUser succeeds, ServletUtil.establishSession stores the User object in that same session with session.setAttribute. Nothing calls request.changeSessionId() or session.invalidate(). A grep for changeSessionId found no matches. Logout in doGet only removes the user attribute, so the session ID also survives logout and re-login. An attacker who gets a victim to use a known JSESSIONID can reuse that ID after the victim logs in and act as the victim. Ways to plant the ID include a ;jsessionid= URL, cookie injection, or a network position. Needing a way to plant the ID limits severity to medium.
+
+Vulnerability 22: IDOR on GET /account/{accountNo}: any account's balance and transactions readable
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:54-104
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:210-235
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:109-139
+
+getAccountBalance takes accountNo from the URL path and calls Account.getAccount(accountNo).getBalance(). It never checks that the account belongs to the caller. The code comment says "not checking the account number, side privilege escalation possible". The helper getLastTenTransactions(accountNo) then calls DBUtil.getAccount(Long.valueOf(accountNo)) and DBUtil.getTransactions directly, again with no ownership check. The response includes the balance and the last 10 transactions. The sibling endpoint GET /account/{accountNo}/transactions calls the same helper and has the same flaw. Neither handler calls OperationsUtil.getUser(request) or checks that the caller is logged in, so the endpoint may be reachable without authentication. Anyone can enumerate account numbers and read other customers' financial data. I did not confirm whether a servlet filter or other layer adds authentication.
+
+Vulnerability 23: Non-atomic read-modify-write balance updates in transferFunds (lost-update race)
+Severity: low
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:361-362
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:317-318
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:345-346
+
+DBUtil.transferFunds loads both accounts with Account.getAccount. That call is a plain read, and the code takes no lock, transaction or isolation. It then writes the absolute value (stale balance + delta) with `UPDATE ACCOUNTS SET BALANCE = <value>`. The two UPDATEs and the two INSERTs into TRANSACTIONS run as separate auto-committed statements. The code comment at line 329 admits this. Two concurrent transfers touching the same account can read the same balance, so one update overwrites the other. Money is created or lost, and the TRANSACTIONS records no longer match the balances. A failure part-way through, for example an SQLException, leaves the transaction rows written but the balances unchanged. Any authenticated user can trigger concurrent transfers through the servlet or the API. The numeric string concatenation cannot be used for SQL injection, because the values are typed long and double. The double is still concatenated as text. NaN and Infinity (accepted by Double.valueOf, with no validation on the API path) therefore produce invalid SQL. That leaves partial state, because the INSERT has already run when the UPDATE fails. The practical impact is limited to the race and to this partial-failure inconsistency. Severity is low because it requires timing, and the main exposures (missing ownership checks and missing amount validation) are separate issues.
+
+Vulnerability 24: JSON injection in getFeedback response built by string concatenation of stored feedback fields
+Severity: low
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/FeedbackAPI.java:83-88
+- src/com/ibm/security/appscan/altoromutual/api/FeedbackAPI.java:81
+- src/com/ibm/security/appscan/altoromutual/api/FeedbackAPI.java:63
+
+FeedbackAPI.getFeedback (GET /feedback/{feedbackId}, no authentication) builds its JSON response by concatenating the stored name, email, subject and message values into a string literal. It does no JSON escaping and does not use the JSONObject class that the same file uses elsewhere. An unauthenticated attacker can store arbitrary values through POST /feedback/submit. OperationsUtil.sendFeedback only applies escapeSql to email, subject and comments, and does not touch name. A stored value containing quotes, backslashes, newlines or JSON structure therefore breaks the response or injects attacker-chosen fields or keys. This affects any client that parses the response. HTML or script payloads are returned unsanitized, so they could lead to XSS if a client renders the fields as HTML. The response is typed application/json, which limits direct browser exploitation. Related robustness problems in the same method: Long.parseLong on a non-numeric ID throws NumberFormatException. ServletUtil.getFeedback returns null for an ID <= 0, and calls get(0) on a possibly empty list, so getFeedback hits a NullPointerException or IndexOutOfBoundsException. These cause an unhandled 500. The submit handler's error path echoes e.getLocalizedMessage() into an unescaped string. Its success path concatenates only a numeric feedbackId, so that part is not injectable.
+
+Vulnerability 25: Known-vulnerable and outdated third-party dependencies declared in build.gradle
+Severity: medium
+Location: /build.gradle:24-34
+
+build.gradle declares several end-of-life or known-vulnerable libraries that are packaged into the WAR. These are log4j:log4j:1.2.16 (EOL; CVE-2019-17571 in SocketServer, CVE-2021-4104 in JMSAppender), commons-codec 1.6, commons-lang 2.5, org.apache.derby:derby:10.8.2.2 (several published CVEs, including CVE-2015-1832), and wink-json4j 1.4. It also pulls 'com.hynnet:commons-lang3:3.3.2', an unofficial third-party republish of Apache commons-lang3, which is a supply-chain trust concern. A fileTree of unmanaged jars from WEB-INF/lib is added without version pinning or verification. The build uses the deprecated 'compile' configuration, has no dependency checksum or verification, and targets Java 1.7. The vulnerable versions are confirmed present. The log4j CVEs only apply if the vulnerable classes are configured. A grep found no log4j configuration or usage in the project's xml, properties or java files, so exploitability is unproven. Severity is therefore reduced from high to medium. The risk is the use of components with known vulnerabilities.
+
+Vulnerability 26: Hardcoded credentials, backdoor login, and plaintext password storage
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:218-220
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:162
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:157
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:223-225
+
+DBUtil.isValidUser returns true for jsmith/demo1234 before it queries the database. The code comment says this is deliberate, so the demo keeps working if the password is changed. The result is a permanent authentication backdoor that a password change cannot close. The username check is case-insensitive, and so is the password check, which makes guessing slightly easier. initDB also seeds well-known default accounts, including admin/admin, and the other seeded passwords (demo1234, tuser) are equally weak. The PEOPLE.PASSWORD column stores passwords in plaintext, with no hashing or salting, and isValidUser compares them directly in SQL (`PASSWORD = ?`). Anyone who can read the database can recover every password. The VARCHAR(20) column is only a minor weakness. The application is an intentionally vulnerable demo, but the weaknesses are real in the code.
+
+Vulnerability 27: SQL injection via unescaped 'name' in feedback submission
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:529
+- src/com/ibm/security/appscan/altoromutual/util/OperationsUtil.java:122-127
+- src/com/ibm/security/appscan/altoromutual/api/FeedbackAPI.java:44-54
+
+The unauthenticated POST /feedback/submit (@PermitAll) reads "name" from the JSON body and passes it unchanged to OperationsUtil.sendFeedback. That method applies escapeSql to email, subject and comments, but not to name. DBUtil.storeFeedback then concatenates all four values into an INSERT statement and runs it with Statement.execute. A single quote in "name" breaks out of the string literal, so an attacker can inject SQL. For example, a subquery can copy data from other tables into the feedback row, and that row can be read back through GET /feedback/{id}. The path is only reachable when the enableFeedbackRetention app property is true. Whether stacked statements work depends on the JDBC driver. escapeSql on the other fields is a weak defense and not a substitute for parameterized queries.
+
+Vulnerability 28: Internal SQL/exception messages leaked to API clients
+Severity: low
+Locations:
+- src/com/ibm/security/appscan/altoromutual/filter/ApiAuthFilter.java:71-73
+- src/com/ibm/security/appscan/altoromutual/api/LoginAPI.java:61-66
+- src/com/ibm/security/appscan/altoromutual/api/LoginAPI.java:77-80
+
+ApiAuthFilter catches SQLException from DBUtil.isValidUser and returns "An error has occurred: " plus e.getLocalizedMessage() in the HTTP 500 body. LoginAPI.login (a @PermitAll endpoint) puts e.getLocalizedMessage() of any caught Exception into the JSON "error" field. That includes SQLExceptions from DBUtil.isValidUser, such as connection or driver failures. A second handler at lines 77-80 does the same for exceptions raised while building the token. These raw messages can disclose driver, database and schema details to unauthenticated callers. Impact is limited. isValidUser uses a parameterized query, so an attacker cannot craft input to force arbitrary SQL errors. The leak only occurs when the database itself fails, for example when it is unavailable or misconfigured. The claim that a crafted header triggers the abort is overstated: any well-formed token reaches the DB call, but the header alone does not cause the exception. The lines 77-80 handler is unlikely to see a SQL exception at all.
+
+Vulnerability 29: Admin filter allowlist uses URL suffix matching, enabling authentication bypass
+Severity: high
+Location: src/com/ibm/security/appscan/altoromutual/filter/AdminFilter.java:70-72
+
+AdminFilter.doFilter skips the admin-session check for any request whose request.getRequestURL().toString() ends with "/admin/login.jsp" or "/admin/doAdminLogin". getRequestURL() is built from the raw request URI. It keeps path parameters such as ";a=/admin/login.jsp" and is not normalized. Servlet containers such as Tomcat remove path parameters before mapping the request to a servlet or JSP. A request for /admin/<protected>.jsp;a=/admin/login.jsp is therefore served as the protected resource. The filter sees the allowlisted suffix and calls chain.doFilter without confirming an admin session or an Admin-role user. The check should compare the normalized servlet path (for example request.getServletPath() or the context-relative path) for exact equality with the allowed paths, not match a URL suffix. Caveat: no web.xml or filter mapping is in the repo, so I could not confirm that AdminFilter is mapped to /admin/*. That mapping is its evident purpose, and it is the usual AltoroJ deployment.
+
+Vulnerability 30: API Bearer token is reversible base64 of plaintext credentials (unsigned, non-expiring, non-revocable)
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/LoginAPI.java:72-75
+- src/com/ibm/security/appscan/altoromutual/filter/ApiAuthFilter.java:50-66
+
+LoginAPI.login builds the "Authorization" token as base64(base64(username):base64(password):random). The token is only an encoding of the user's plaintext password. It is not signed or MAC'd, has no expiry or server-side session record, and the random component is never stored or checked. ApiAuthFilter.filter decodes the token, takes the first two ':' tokens as username and password, and re-checks them against the DB on every request. Three consequences follow. (1) Anyone who obtains a token, for example from logs, proxies, client-side storage or an unencrypted channel, can trivially recover the user's plaintext password, which is often reused elsewhere. (2) Tokens are valid for as long as the password is unchanged and cannot be revoked individually. (3) A token can be forged offline from known or guessed credentials without calling /login, so any throttling on the login endpoint is bypassed. The filter also uses replaceFirst, so the "Bearer " prefix is not enforced, and it ignores the random part. Forging a token requires valid credentials, so this is not a direct authentication bypass. The weakness is the insecure credential-as-token design, and impact is moderate.
+
+Vulnerability 31: Unescaped DB exception text reflected into hand-built JSON error response
+Severity: low
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java:58-59
+- src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java:105-106
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:506-507
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:518-519
+
+AdminAPI.changePassword and AdminAPI.addUser return the String produced by DBUtil.changePassword/addUser and concatenate it directly into a JSON string: "{\"error\":\""+error+"\"}". That string is SQLException.toString() (DBUtil.java lines 506-507 and 518-519). The queries are built by concatenating attacker-supplied username, password, firstname and lastname. The exception text therefore discloses database details such as the driver, error codes and SQL fragments. It can also contain attacker-controlled characters, including quotes. The text is not JSON-escaped, so a request can break the structure of the response or inject JSON content. The response is returned without an explicit JSON content type. Exploitability is limited: the attacker mostly shapes their own response, so the real impact is information disclosure and malformed JSON. The secondary points in the description are also accurate. Both endpoints call ServletUtil.getAppProperty("enableAdminFunctions").equalsIgnoreCase(...) without a null check. Client errors are returned as HTTP 500.
+
+Vulnerability 32: IDOR: GET /account/{accountNo}/transactions returns any account's transactions without an ownership check
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:210-235
+- src/com/ibm/security/appscan/altoromutual/api/AccountAPI.java:109-139
+
+showLastTenTransactions takes the accountNo path parameter and passes it to getLastTenTransactions. That method calls DBUtil.getAccount(Long.valueOf(accountNo)) and DBUtil.getTransactions(...) directly. It never calls OperationsUtil.getUser(request) and never checks that the account belongs to the caller. The candidate is wrong that the endpoint has no authentication. ApiAuthFilter is registered in AltoroAPI and requires a valid Bearer credential for this method, because it is not @PermitAll. The authorization flaw is still real. Any authenticated user can enumerate account numbers and read the last 10 transactions (date, type, amount) of other customers' accounts. The sibling endpoints getAccountBalance, which has a comment admitting 'not checking the account number', and getLastTenTransactions share the same flaw. By contrast, the POST variant uses user.lookupAccount. The 'Error' check is also broken. getLastTenTransactions returns 'Error: <message>', but the callers compare it with equals("Error"), so the check never matches. The error text is then embedded in the JSON, and showLastTenTransactions appends e.getLocalizedMessage() to its response. This is a minor information leak.
+
+Vulnerability 33: Reflected XSS in survey 'done' step via txtEmail
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/servlet/SurveyServlet.java:81
+- src/com/ibm/security/appscan/altoromutual/servlet/SurveyServlet.java:100-101
+- src/com/ibm/security/appscan/altoromutual/servlet/SurveyServlet.java:89-94
+
+In SurveyServlet.doGet, the step=done branch concatenates the raw `txtEmail` request parameter into an HTML fragment. The servlet writes that fragment with content type text/html and applies no output encoding, so a script payload in `txtEmail` is reflected into the page. The "Request Out of Order" check does not fix this. For step=done it requires a Referer ending in `/survey_questions.jsp?step=email` and a session `surveyStep` equal to "email". Both conditions are attacker-satisfiable, which makes exploitation harder but still possible. The attacker's page can send a crafted Referer, for example with a `Referrer-Policy` of unsafe-url and a URL path that ends in the required suffix. The attacker can also drive the victim's session through the survey steps in order: default page, then a, b, c, d, email. Alternatively the victim may already be at the email step, since the legitimate form submits via GET. One detail in the candidate is wrong: the check is skipped only when previousStep is null. That happens only in the default branch, not for step=done. The reflected-XSS weakness is still present.
+
+Vulnerability 34: Unsynchronized lazy singleton and shared static JDBC connection in DBUtil (race condition, with unclosed statements)
+Severity: low
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:100-139
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:144-155
+- src/com/ibm/security/appscan/altoromutual/util/DBUtil.java:174-200
+
+DBUtil.getConnection() lazily creates the DBUtil singleton and its JDBC Connection with no synchronization. The `instance == null` check and the `instance.connection == null || isClosed()` check are both unguarded check-then-act sequences on static/shared state. Concurrent first requests, or requests that arrive after the connection is closed, can create several DBUtil instances or connections. They can also run initDB() more than once at the same time. initDB() drops and recreates the PEOPLE, ACCOUNTS, TRANSACTIONS and FEEDBACK tables and reseeds default users. That can corrupt or reset state when it races with other requests. One Connection is shared across all request threads. Statements and ResultSets, for example in getFeedback, are never closed, which leaks resources over time.
+
+The data wipe and credential reset only run when the deployer sets `database.reinitializeOnStart` to true, or when the database does not yet exist. That is a configuration choice, not an attacker-controlled trigger. It also happens only when a new connection is opened, not on every request, so the 'wipe on every connection' claim is overstated. The real issue is the missing thread-safety. Impact is limited to reliability and availability, and the application is an intentionally vulnerable demo.
+
+Vulnerability 35: Missing authorization (role) check on REST admin endpoints addUser/changePassword
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java:20-63
+- src/com/ibm/security/appscan/altoromutual/api/AdminAPI.java:65-110
+- src/com/ibm/security/appscan/altoromutual/filter/ApiAuthFilter.java:64-73
+
+The /api/admin/changePassword and /api/admin/addUser endpoints in AdminAPI never check the caller's role. The comment on line 25 says the role check is deliberately skipped. ApiAuthFilter only checks that the Bearer token holds credentials valid for some user (DBUtil.isValidUser). It does not record the user's identity or role, and no role annotation or check exists anywhere in the request path. Any authenticated low-privilege user can therefore POST a JSON body with an arbitrary 'username' and new passwords. That resets the password of any account, including admin, which gives account takeover and privilege escalation. The same user can also create arbitrary accounts through addUser. The only other condition is the global 'enableAdminFunctions' application property. That property is a feature toggle, not a per-user authorization check.
+
+Vulnerability 36: Unsigned Base64 account list in client cookie trusted for authorization (tampering)
+Severity: high
+Locations:
+- src/com/ibm/security/appscan/altoromutual/model/Account.java:76-103
+- src/com/ibm/security/appscan/altoromutual/util/OperationsUtil.java:60-88
+- src/com/ibm/security/appscan/altoromutual/model/Account.java:105-120
+
+Account.fromBase64List decodes a Base64 string into Account objects (id, name, balance) with no MAC, signature or ownership check. ServletUtil.establishSession issues this value as the AltoroAccounts cookie via Account.toBase64List. OperationsUtil.doServletTransfer then reads the cookie back and trusts the decoded list to pick the debit account. If the cookie is present, the server skips user.getAccounts(). An authenticated attacker can forge a cookie that contains any account ID, such as a victim's account. The attacker then submits that ID as fromAccount. debitActId becomes the victim's account, and DBUtil.transferFunds is called with it. The only check is that the ID appears in the forged list. The impact is unauthorized transfers from arbitrary accounts, so severity is raised from medium to high. Secondary points: Long.valueOf and Double.valueOf throw unchecked NumberFormatException on malformed input, and the `~` and `|` delimiters are not escaped. In the transfer path the surrounding catch swallows the exception.
+
+Vulnerability 37: TransferAPI leaks internal error details (SQLException messages, unhandled exceptions) and returns malformed error bodies
+Severity: low
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/OperationsUtil.java:33-35
+- src/com/ibm/security/appscan/altoromutual/api/TransferAPI.java:28-42
+
+TransferAPI.trasnfer catches only JSONException. Long.parseLong and Double.parseDouble can throw NumberFormatException on attacker-supplied JSON values. A missing field makes myJson.get(...) return null, so .toString() throws NullPointerException. OperationsUtil.getUser also dereferences a missing Authorization header. None of these exceptions are caught, so they propagate to the container, which returns a 500 and may show a stack trace depending on how the container is configured. OperationsUtil.doApiTransfer (lines 33-35) puts SQLException.getLocalizedMessage() into the returned string. TransferAPI line 39 sends that string to the client in the 500 body, which exposes database internals. The line 35 JSONException handler also reflects the parser message. The error body at line 39 is malformed JSON because it lacks the opening '{', and it has no JSON content type. Messages are concatenated into JSON without escaping. The main security impact is information disclosure (CWE-209). The rest is robustness and correctness. The severity is low.
+
+Vulnerability 38: Insecure account cookie: no HttpOnly/Secure flags, unsigned client-trusted base64 account data
+Severity: medium
+Locations:
+- src/com/ibm/security/appscan/altoromutual/util/ServletUtil.java:344-347
+- src/com/ibm/security/appscan/altoromutual/servlet/LoginServlet.java:94-95
+- src/com/ibm/security/appscan/altoromutual/util/OperationsUtil.java:53-64
+
+ServletUtil.establishSession creates the "AltoroAccounts" cookie from Account.toBase64List(accounts). It sets no HttpOnly, Secure, path, or max-age attributes. LoginServlet.doPost adds the cookie to the response unchanged. Base64 is reversible and provides no integrity or confidentiality. Script running in the page can read the cookie, and the browser sends it over plain HTTP. The cookie exposes the user's account IDs and names. The server also trusts it when it reads it back. OperationsUtil.doServletTransfer decodes the cookie with Account.fromBase64List and uses the decoded accounts to pick the debit account. It does not check them against the session user's accounts, and the cookie has no signature or MAC. A client can edit the cookie to change which accounts the server treats as theirs.
